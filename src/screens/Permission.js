@@ -7,6 +7,7 @@ import {
   Image,
   Alert,
 } from "react-native";
+import { useFocusEffect } from "@react-navigation/native";
 import YouTubeShortsDetector from "../services/YouTubeShortsDetector";
 
 const Permission = ({ navigation }) => {
@@ -18,12 +19,24 @@ const Permission = ({ navigation }) => {
     checkAccessibilityPermission();
   }, []);
 
-  const checkAccessibilityPermission = async () => {
+  // Check permissions when screen comes into focus (e.g., returning from settings)
+  useFocusEffect(
+    React.useCallback(() => {
+      checkAccessibilityPermission(true); // Auto-navigate if permission is granted
+    }, [])
+  );
+
+  const checkAccessibilityPermission = async (shouldNavigate = false) => {
     setIsCheckingPermission(true);
     try {
       const permission =
         await YouTubeShortsDetector.checkAccessibilityPermission();
       setHasAccessibilityPermission(permission);
+
+      // If permission is granted and we should navigate, go to SetLimit page
+      if (permission && shouldNavigate) {
+        navigation.navigate("SetLimit");
+      }
     } catch (error) {
       console.error("Error checking accessibility permission:", error);
     } finally {
@@ -49,7 +62,7 @@ const Permission = ({ navigation }) => {
             text: "I've enabled it",
             onPress: () => {
               setTimeout(() => {
-                checkAccessibilityPermission();
+                checkAccessibilityPermission(true); // Pass true to navigate after checking
               }, 1000);
             },
           },
@@ -87,7 +100,7 @@ const Permission = ({ navigation }) => {
           : "Find YScroll in Accessibility";
       case 3:
         return hasAccessibilityPermission
-          ? "✅ Ready to Monitor Shorts"
+          ? " Why scroll online when you can do your job?✅ Ready to Monitor Shorts"
           : "Enable YScroll Service";
       default:
         return "";

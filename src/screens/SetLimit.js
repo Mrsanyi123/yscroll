@@ -41,15 +41,22 @@ const SetLimit = ({ navigation }) => {
         await Promise.all([
           StorageService.setDailyLimit(dailyLimit),
           StorageService.setSessionLimit(sessionLimit),
+          StorageService.setSetupCompleted(true), // Mark setup as completed
         ]);
 
         console.log(
           `Limits saved - Daily: ${dailyLimit}min, Session: ${sessionLimit}min`
         );
+        console.log("Setup completed - user will go directly to Dashboard on next launch");
         navigation.navigate("Dashboard");
       } catch (error) {
         console.error("Error saving limits:", error);
-        // Still navigate even if save fails
+        // Still navigate even if save fails, but try to mark setup complete
+        try {
+          await StorageService.setSetupCompleted(true);
+        } catch (setupError) {
+          console.error("Error marking setup complete:", setupError);
+        }
         navigation.navigate("Dashboard");
       }
     }
@@ -227,6 +234,8 @@ const styles = StyleSheet.create({
     height: 120,
     resizeMode: "contain",
     marginBottom: 20,
+
+    marginTop: -30,
   },
   title: {
     fontSize: 24,

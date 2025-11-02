@@ -1,22 +1,85 @@
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, StyleSheet, Alert } from "react-native";
+import { View, Text, StyleSheet, Alert, TouchableOpacity } from "react-native";
 import YouTubeShortsDetector from "../services/YouTubeShortsDetector";
+import LimitManager from "../services/LimitManager";
+import StorageService from "../services/storage";
 
-const YouTubeShortsMonitor = ({ dailyLimit = 30, sessionLimit = 10 }) => {
+const YouTubeShortsMonitor = ({
+  dailyLimit = 30,
+  sessionLimit = 10,
+  onLimitReached,
+  onCooldownEnd,
+}) => {
   const [shortsCount, setShortsCount] = useState(0);
   const [sessionCount, setSessionCount] = useState(0);
   const [lastDetection, setLastDetection] = useState(null);
   const [isMonitoring, setIsMonitoring] = useState(false);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [cooldownMinutes, setCooldownMinutes] = useState(0);
+  const [limitStatus, setLimitStatus] = useState({
+    dailyUsage: 0,
+    sessionUsage: 0,
+    dailyLimit: 30,
+    sessionLimit: 10,
+    dailyProgress: 0,
+    sessionProgress: 0,
+  });
 
   const removeListenerRef = useRef(null);
+  const cooldownIntervalRef = useRef(null);
 
   useEffect(() => {
-    startMonitoring();
+    initializeMonitoring();
 
     return () => {
       stopMonitoring();
+      if (cooldownIntervalRef.current) {
+        clearInterval(cooldownIntervalRef.current);
+      }
     };
   }, []);
+
+  const initializeMonitoring = async () => {
+    try {
+      // Initialize LimitManager
+      await LimitManager.initialize();
+
+      // Set up callbacks
+      LimitManager.setOnLimitReached(handleLimitReached);
+      LimitManager.setOnCooldownEnd(handleCooldownEnd);
+
+      // Load current status
+      await loadCurrentStatus();
+
+      // Start monitoring
+      await startMonitoring();
+    } catch (error) {
+      console.error("Error initializing monitoring:", error);
+    }
+  };
+
+  const loadCurrentStatus = async () => {
+    try {
+      const [currentLimitStatus, blocked, cooldown] = await Promise.all([
+        LimitManager.checkLimits(),
+        LimitManager.isCurrentlyBlocked(),
+        LimitManager.getRemainingCooldownTime(),
+      ]);
+
+      setLimitStatus(currentLimitStatus);
+      setIsBlocked(blocked);
+      setCooldownMinutes(cooldown);
+      setShortsCount(currentLimitStatus.dailyUsage);
+      setSessionCount(currentLimitStatus.sessionUsage);
+
+      // Start cooldown countdown if needed
+      if (cooldown > 0) {
+        startCooldownCountdown();
+      }
+    } catch (error) {
+      console.error("Error loading current status:", error);
+    }
+  };
 
   const startMonitoring = async () => {
     try {
@@ -48,46 +111,96 @@ const YouTubeShortsMonitor = ({ dailyLimit = 30, sessionLimit = 10 }) => {
     console.log("YouTube Shorts monitoring stopped");
   };
 
-  const handleShortsDetected = (data) => {
+  const handleShortsDetected = async (data) => {
     const now = new Date();
     setLastDetection(now);
-    setShortsCount((prev) => prev + 1);
-    setSessionCount((prev) => prev + 1);
 
     console.log("YouTube Shorts opened at:", now.toLocaleTimeString());
 
-    // Check limits and show alerts if needed
-    checkLimits();
+    // Let LimitManager handle the detection
+    await LimitManager.handleShortsDetected();
+
+    // Refresh status
+    await loadCurrentStatus();
   };
 
-  const checkLimits = () => {
-    if (sessionCount >= sessionLimit) {
-      Alert.alert(
-        "Session Limit Reached",
-        `You've opened YouTube Shorts ${sessionCount} times in this session. Consider taking a break!`,
-        [{ text: "OK" }]
-      );
+  const handleLimitReached = (limitType) => {
+    console.log(`${limitType} limit reached`);
+
+    if (onLimitReached) {
+      onLimitReached(limitType);
     }
 
-    if (shortsCount >= dailyLimit) {
-      Alert.alert(
-        "Daily Limit Reached",
-        `You've reached your daily limit of ${dailyLimit} YouTube Shorts views. Time to focus on other activities!`,
-        [{ text: "OK" }]
-      );
-    }
+    // Refresh status
+    loadCurrentStatus();
   };
 
-  const resetCounters = () => {
-    setShortsCount(0);
-    setSessionCount(0);
-    setLastDetection(null);
+  const handleCooldownEnd = () => {
+    console.log("Cooldown ended");
+    setCooldownMinutes(0);
+    setIsBlocked(false);
+
+    if (onCooldownEnd) {
+      onCooldownEnd();
+    }
+
+    // Refresh status
+    loadCurrentStatus();
+  };
+
+  const startCooldownCountdown = () => {
+    if (cooldownIntervalRef.current) {
+      clearInterval(cooldownIntervalRef.current);
+    }
+
+    cooldownIntervalRef.current = setInterval(async () => {
+      const remaining = await LimitManager.getRemainingCooldownTime();
+      setCooldownMinutes(remaining);
+
+      if (remaining <= 0) {
+        clearInterval(cooldownIntervalRef.current);
+        cooldownIntervalRef.current = null;
+        setIsBlocked(false);
+      }
+    }, 60000); // Update every minute
+  };
+
+  const resetCounters = async () => {
+    try {
+      await LimitManager.resetSession();
+      await loadCurrentStatus();
+
+      Alert.alert("Session Reset", "Your session counters have been reset.", [
+        { text: "OK" },
+      ]);
+    } catch (error) {
+      console.error("Error resetting counters:", error);
+    }
   };
 
   const getStatusColor = () => {
-    if (shortsCount >= dailyLimit) return "#FF3B30"; // Red
-    if (shortsCount >= dailyLimit * 0.8) return "#FF9500"; // Orange
+    if (isBlocked) return "#FF3B30"; // Red
+    if (limitStatus.dailyProgress >= 80) return "#FF9500"; // Orange
     return "#34C759"; // Green
+  };
+
+  const getStatusText = () => {
+    if (isBlocked) {
+      if (cooldownMinutes > 0) {
+        return `Cooldown: ${cooldownMinutes}m remaining`;
+      }
+      return "Blocked until midnight";
+    }
+    return isMonitoring ? "Monitoring Active" : "Monitoring Inactive";
+  };
+
+  const formatTime = (minutes) => {
+    if (minutes < 60) {
+      return `${minutes}m`;
+    }
+    const hours = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${hours}h ${mins}m`;
   };
 
   return (
@@ -101,22 +214,24 @@ const YouTubeShortsMonitor = ({ dailyLimit = 30, sessionLimit = 10 }) => {
             { backgroundColor: getStatusColor() },
           ]}
         />
-        <Text style={styles.statusText}>
-          {isMonitoring ? "Monitoring Active" : "Monitoring Inactive"}
-        </Text>
+        <Text style={styles.statusText}>{getStatusText()}</Text>
       </View>
 
       <View style={styles.statsContainer}>
         <View style={styles.statItem}>
-          <Text style={styles.statNumber}>{shortsCount}</Text>
+          <Text style={[styles.statNumber, { color: getStatusColor() }]}>
+            {limitStatus.dailyUsage}
+          </Text>
           <Text style={styles.statLabel}>Today</Text>
-          <Text style={styles.statLimit}>/ {dailyLimit}</Text>
+          <Text style={styles.statLimit}>/ {limitStatus.dailyLimit}</Text>
         </View>
 
         <View style={styles.statItem}>
-          <Text style={styles.statNumber}>{sessionCount}</Text>
+          <Text style={[styles.statNumber, { color: getStatusColor() }]}>
+            {limitStatus.sessionUsage}
+          </Text>
           <Text style={styles.statLabel}>Session</Text>
-          <Text style={styles.statLimit}>/ {sessionLimit}</Text>
+          <Text style={styles.statLimit}>/ {limitStatus.sessionLimit}</Text>
         </View>
       </View>
 
@@ -130,20 +245,49 @@ const YouTubeShortsMonitor = ({ dailyLimit = 30, sessionLimit = 10 }) => {
       )}
 
       <View style={styles.progressContainer}>
+        <Text style={styles.progressLabel}>Daily Progress</Text>
         <View style={styles.progressBar}>
           <View
             style={[
               styles.progressFill,
               {
-                width: `${Math.min((shortsCount / dailyLimit) * 100, 100)}%`,
+                width: `${Math.min(limitStatus.dailyProgress, 100)}%`,
                 backgroundColor: getStatusColor(),
               },
             ]}
           />
         </View>
         <Text style={styles.progressText}>
-          {Math.round((shortsCount / dailyLimit) * 100)}% of daily limit
+          {Math.round(limitStatus.dailyProgress)}% of daily limit
         </Text>
+      </View>
+
+      {cooldownMinutes > 0 && (
+        <View style={styles.cooldownContainer}>
+          <Text style={styles.cooldownTitle}>Cooldown Active</Text>
+          <Text style={styles.cooldownTime}>
+            {formatTime(cooldownMinutes)} remaining
+          </Text>
+          <Text style={styles.cooldownMessage}>
+            Take a break and come back later!
+          </Text>
+        </View>
+      )}
+
+      <View style={styles.buttonContainer}>
+        <TouchableOpacity
+          style={[styles.button, styles.resetButton]}
+          onPress={resetCounters}
+        >
+          <Text style={styles.buttonText}>Reset Session</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.button, styles.refreshButton]}
+          onPress={loadCurrentStatus}
+        >
+          <Text style={styles.buttonText}>Refresh</Text>
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -227,7 +371,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   progressContainer: {
-    marginTop: 8,
+    marginBottom: 16,
+  },
+  progressLabel: {
+    fontSize: 14,
+    color: "#666",
+    marginBottom: 8,
+    textAlign: "center",
   },
   progressBar: {
     height: 8,
@@ -244,6 +394,56 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: "#666",
     marginTop: 8,
+  },
+  cooldownContainer: {
+    backgroundColor: "#fff3cd",
+    padding: 16,
+    borderRadius: 8,
+    marginBottom: 16,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#ffeaa7",
+  },
+  cooldownTitle: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#856404",
+    marginBottom: 4,
+  },
+  cooldownTime: {
+    fontSize: 24,
+    fontWeight: "bold",
+    color: "#856404",
+    marginBottom: 4,
+  },
+  cooldownMessage: {
+    fontSize: 14,
+    color: "#856404",
+    textAlign: "center",
+  },
+  buttonContainer: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginTop: 8,
+  },
+  button: {
+    flex: 1,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    marginHorizontal: 4,
+  },
+  resetButton: {
+    backgroundColor: "#FF6B6B",
+  },
+  refreshButton: {
+    backgroundColor: "#4ECDC4",
+  },
+  buttonText: {
+    color: "#fff",
+    fontSize: 14,
+    fontWeight: "bold",
+    textAlign: "center",
   },
 });
 

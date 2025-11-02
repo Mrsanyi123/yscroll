@@ -1,20 +1,64 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   Image,
-  Divider,
+  Alert,
 } from "react-native";
 import { Svg, Circle } from "react-native-svg";
+import StorageService from "../services/storage";
+import LimitManager from "../services/LimitManager";
 
 const Dashboard = ({ navigation }) => {
   const [isYScrollActive, setIsYScrollActive] = useState(true);
-  const [currentUsage] = useState(18);
-  const [dailyLimit] = useState(30);
+  const [currentUsage, setCurrentUsage] = useState(0);
+  const [dailyLimit, setDailyLimit] = useState(30);
+  const [sessionUsage, setSessionUsage] = useState(0);
+  const [sessionLimit, setSessionLimit] = useState(10);
+  const [isBlocked, setIsBlocked] = useState(false);
+  const [cooldownMinutes, setCooldownMinutes] = useState(0);
 
-  const CircularProgress = ({ current, total, size = 180 }) => {
+  useEffect(() => {
+    loadDashboardData();
+
+    // Set up interval to refresh data every minute
+    const interval = setInterval(loadDashboardData, 60000);
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const loadDashboardData = async () => {
+    try {
+      const [
+        usage,
+        limit,
+        sessionUsageData,
+        sessionLimitData,
+        blocked,
+        cooldown,
+      ] = await Promise.all([
+        StorageService.getDailyUsage(),
+        StorageService.getDailyLimit(),
+        StorageService.getSessionUsage(),
+        StorageService.getSessionLimit(),
+        LimitManager.isCurrentlyBlocked(),
+        LimitManager.getRemainingCooldownTime(),
+      ]);
+
+      setCurrentUsage(usage);
+      setDailyLimit(limit);
+      setSessionUsage(sessionUsageData);
+      setSessionLimit(sessionLimitData);
+      setIsBlocked(blocked);
+      setCooldownMinutes(cooldown);
+    } catch (error) {
+      console.error("Error loading dashboard data:", error);
+    }
+  };
+
+  const CircularProgress = ({ current, total, size = 200 }) => {
     const strokeWidth = 12;
     const radius = (size - strokeWidth) / 2;
     const circumference = radius * 2 * Math.PI;
@@ -56,18 +100,60 @@ const Dashboard = ({ navigation }) => {
     );
   };
 
-  const toggleYScroll = () => {
-    setIsYScrollActive(!isYScrollActive);
+  const toggleYScroll = async () => {
+    try {
+      const newState = !isYScrollActive;
+      setIsYScrollActive(newState);
+
+      console.log(`YScroll ${newState ? "enabled" : "disabled"}`);
+
+      Alert.alert(
+        "YScroll Status",
+        `YScroll monitoring has been ${newState ? "enabled" : "disabled"}.`,
+        [{ text: "OK" }]
+      );
+    } catch (error) {
+      console.error("Error toggling YScroll:", error);
+    }
   };
 
   const handleSupport = () => {
-    // Handle support functionality
-    console.log("Support pressed");
+    Alert.alert(
+      "Support YScroll",
+      "Thank you for considering supporting YScroll! Your donations help us continue developing and improving the app.",
+      [
+        { text: "Maybe Later", style: "cancel" },
+        { text: "Donate", onPress: () => console.log("Donate pressed") },
+      ]
+    );
   };
 
   const handleSettings = () => {
-    // Handle settings functionality
-    console.log("Settings pressed");
+    Alert.alert("Settings", "Development Options", [
+      {
+        text: "Reset Onboarding",
+        onPress: async () => {
+          try {
+            await StorageService.clearAllData();
+            Alert.alert(
+              "Reset Complete",
+              "App data cleared. Restart the app to see onboarding flow.",
+              [{ text: "OK" }]
+            );
+          } catch (error) {
+            Alert.alert("Error", "Failed to reset data");
+          }
+        },
+      },
+      {
+        text: "Change Limits",
+        onPress: () => navigation.navigate("SetLimit"),
+      },
+      {
+        text: "Cancel",
+        style: "cancel",
+      },
+    ]);
   };
 
   return (
@@ -337,10 +423,10 @@ const styles = StyleSheet.create({
   bottomNavigation: {
     flexDirection: "row",
     justifyContent: "space-around",
-    paddingHorizontal: 40,
+    paddingHorizontal: 60,
     paddingVertical: 20,
-    paddingBottom: 40,
-    borderTopWidth: 1,
+    paddingBottom: 60,
+    borderTopWidth: 3,
     borderTopColor: "#333",
   },
   navButton: {

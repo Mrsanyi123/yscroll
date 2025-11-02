@@ -1,4 +1,4 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
+import { NativeEventEmitter, NativeModules, Platform } from "react-native";
 
 const { YouTubeShortsModule } = NativeModules;
 
@@ -7,8 +7,8 @@ class YouTubeShortsDetector {
     this.eventEmitter = null;
     this.listeners = new Map();
     this.isInitialized = false;
-    
-    if (Platform.OS === 'android' && YouTubeShortsModule) {
+
+    if (Platform.OS === "android" && YouTubeShortsModule) {
       this.eventEmitter = new NativeEventEmitter(YouTubeShortsModule);
       this.isInitialized = true;
     }
@@ -21,27 +21,59 @@ class YouTubeShortsDetector {
     if (!this.isInitialized) {
       return false;
     }
-    
+
     try {
       return await YouTubeShortsModule.checkAccessibilityPermission();
     } catch (error) {
-      console.error('Error checking accessibility permission:', error);
+      console.error("Error checking accessibility permission:", error);
       return false;
     }
   }
 
   /**
-   * Open accessibility settings for the user to enable the service
+   * Open accessibility settings
    */
   async openAccessibilitySettings() {
     if (!this.isInitialized) {
-      throw new Error('YouTube Shorts detector not available on this platform');
+      throw new Error("YouTube Shorts detector not available on this platform");
     }
-    
+
     try {
       return await YouTubeShortsModule.openAccessibilitySettings();
     } catch (error) {
-      console.error('Error opening accessibility settings:', error);
+      console.error("Error opening accessibility settings:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Redirect user to YouTube home tab (away from Shorts)
+   */
+  async redirectToYouTubeHome() {
+    if (!this.isInitialized) {
+      throw new Error("YouTube Shorts detector not available on this platform");
+    }
+
+    try {
+      return await YouTubeShortsModule.redirectToYouTubeHome();
+    } catch (error) {
+      console.error("Error redirecting to YouTube home:", error);
+      throw error;
+    }
+  }
+
+  /**
+   * Enable or disable monitoring
+   */
+  async setMonitoring(enabled) {
+    if (!this.isInitialized) {
+      throw new Error("YouTube Shorts detector not available on this platform");
+    }
+
+    try {
+      return await YouTubeShortsModule.setMonitoring(enabled);
+    } catch (error) {
+      console.error("Error setting monitoring state:", error);
       throw error;
     }
   }
@@ -53,16 +85,20 @@ class YouTubeShortsDetector {
    */
   addShortsDetectionListener(callback) {
     if (!this.isInitialized) {
-      console.warn('YouTube Shorts detector not available on this platform');
+      console.warn("YouTube Shorts detector not available on this platform");
       return () => {};
     }
 
+    console.log("🎧 Setting up YouTube Shorts detection listener");
     const listenerId = Date.now().toString();
-    
-    const subscription = this.eventEmitter.addListener('SHORT_OPENED', (data) => {
-      console.log('YouTube Shorts detected:', data);
-      callback(data);
-    });
+
+    const subscription = this.eventEmitter.addListener(
+      "SHORT_OPENED",
+      (data) => {
+        console.log("🎯 YouTube Shorts detected via native bridge:", data);
+        callback(data);
+      }
+    );
 
     this.listeners.set(listenerId, subscription);
 
@@ -72,6 +108,7 @@ class YouTubeShortsDetector {
       if (listener) {
         listener.remove();
         this.listeners.delete(listenerId);
+        console.log("🔇 YouTube Shorts detection listener removed");
       }
     };
   }

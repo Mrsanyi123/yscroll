@@ -9,6 +9,7 @@ const STORAGE_KEYS = {
   USAGE_HISTORY: "yscroll_usage_history",
   SETTINGS: "yscroll_settings",
   FIRST_LAUNCH: "yscroll_first_launch",
+  SETUP_COMPLETED: "yscroll_setup_completed",
 };
 
 class StorageService {
@@ -289,6 +290,30 @@ class StorageService {
     }
   }
 
+  // Setup completion status
+  async getSetupCompleted() {
+    try {
+      const completed = await AsyncStorage.getItem(
+        STORAGE_KEYS.SETUP_COMPLETED
+      );
+      return completed === "true";
+    } catch (error) {
+      console.error("Error getting setup completion status:", error);
+      return false;
+    }
+  }
+
+  async setSetupCompleted(isCompleted) {
+    try {
+      await AsyncStorage.setItem(
+        STORAGE_KEYS.SETUP_COMPLETED,
+        isCompleted.toString()
+      );
+    } catch (error) {
+      console.error("Error setting setup completion status:", error);
+    }
+  }
+
   // Utility methods
   async getAllData() {
     try {
@@ -299,6 +324,7 @@ class StorageService {
         sessionLimit,
         usageHistory,
         settings,
+        setupCompleted,
       ] = await Promise.all([
         this.getDailyUsage(),
         this.getSessionUsage(),
@@ -306,6 +332,7 @@ class StorageService {
         this.getSessionLimit(),
         this.getUsageHistory(),
         this.getSettings(),
+        this.getSetupCompleted(),
       ]);
 
       return {
@@ -315,6 +342,7 @@ class StorageService {
         sessionLimit,
         usageHistory,
         settings,
+        setupCompleted,
       };
     } catch (error) {
       console.error("Error getting all data:", error);
@@ -322,10 +350,11 @@ class StorageService {
     }
   }
 
+  // Clear all data (for testing/reset purposes)
   async clearAllData() {
     try {
       await AsyncStorage.multiRemove(Object.values(STORAGE_KEYS));
-      console.log("All YScroll data cleared");
+      console.log("All app data cleared");
     } catch (error) {
       console.error("Error clearing all data:", error);
     }
